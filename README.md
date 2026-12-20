@@ -1,102 +1,43 @@
-# Crypto vs Traditional Assets Pipeline
+![Coingecko by Raisya Sam · Bitcoin and traditional markets compared](assets/banner.png)
 
-An end-to-end **data engineering pipeline** that ingests, processes, and
-analyzes price data for:
+# Coingecko
 
--   Cryptocurrency
--   Fiat currencies
--   Stocks
--   Market index
+**How do you compare Bitcoin with markets that close for the weekend?**
 
-The pipeline analyzes **daily asset prices for the past 364 days
-(configurable)** and produces analytical metrics comparing traditional
-assets against Bitcoin.
+I built this Python pipeline to compare Bitcoin with currencies, stocks and an S&P 500 proxy. It checks daily prices, keeps raw observations in Parquet and models returns, volatility and correlations in DuckDB. The default window is 364 days.
 
-This project demonstrates core **data engineering concepts** including:
+[Run the pipeline](#quick-start) · [Read the calculations](src/processing/metrics.py) · [Explore the model](#data-model) · [View a sample report](output/written_analysis.md)
 
--   API ingestion
--   data validation
--   star schema modeling
--   time-series analytics
--   automated reporting
+## Reading the numbers
 
-All data is stored locally using **DuckDB**, while intermediate datasets
-are persisted as **Parquet files**.
+A Monday stock return can span the weekend. Bitcoin’s Monday return typically covers just one day. The pipeline calculates returns per asset, then joins each return to Bitcoin by date. Matching end dates can still leave different holding periods.
 
-------------------------------------------------------------------------
+Rolling windows count observations. Check the [missing dates](output/missing_days_by_asset.csv) and [quality report](output/data_quality_report.csv) before interpreting a change in correlation.
 
-# Tech Stack
+## Data sources
 
--   Python
--   DuckDB
--   Pandas
--   Parquet
--   REST APIs
--   YAML configuration
+| Market | Instruments | Source |
+| --- | --- | --- |
+| Cryptocurrency | BTC | CoinGecko API |
+| Foreign exchange | EUR, GBP and a USD baseline | Massive API and a fixed USD reference |
+| Stocks | AAPL, GOOGL, MSFT | Massive API |
+| Index proxy | SPY | Massive API |
 
-------------------------------------------------------------------------
+## Pipeline architecture
 
-# Data Sources
+```mermaid
+flowchart LR
+  A[CoinGecko] --> C[Python ingestion]
+  B[Massive] --> C
+  C --> D[Raw Parquet]
+  D --> E[Data quality checks]
+  E --> F[DuckDB star schema]
+  F --> G[Returns and correlations]
+  G --> H[CSV and Markdown reports]
+```
 
-The pipeline retrieves daily price data from two APIs.
-
-## Cryptocurrency
-
-Source: **CoinGecko API**
-
-Assets: - BTC
-
-## FX Rates
-
-Source: **Massive API**
-
-Assets: - USD - EUR - GBP
-
-## Stocks
-
-Source: **Massive API**
-
-Assets: - AAPL - GOOGL - MSFT
-
-## Market Index
-
-Source: **Massive API**
-
-Asset: - SPY (S&P 500 ETF proxy)
-
-------------------------------------------------------------------------
-
-# Pipeline Architecture
-
-    Massive API (FX / Stocks / SPY)
-                |
-                v
-            Ingestion
-         fetch_massive.py
-                |
-                |
-       CoinGecko API (BTC)
-                |
-                v
-            Ingestion
-         fetch_coingecko.py
-                |
-                v
-            RAW LAYER
-       data/raw/*.parquet
-                |
-                v
-       TRANSFORM + MODEL
-       DuckDB Star Schema
-                |
-                v
-       ANALYTICS + REPORTS
-       summary_metrics.csv
-       written_analysis.md
-
-------------------------------------------------------------------------
-
-# Project Structure
+<details>
+<summary>Project structure</summary>
 
     .
     ├── config
@@ -117,6 +58,7 @@ Asset: - SPY (S&P 500 ETF proxy)
     │   └── written_analysis.md
     │
     ├── src
+    │   ├── pipeline.py
     │   ├── ingestion
     │   │   ├── massive_client.py
     │   │   ├── coingecko_client.py
@@ -137,19 +79,22 @@ Asset: - SPY (S&P 500 ETF proxy)
     │   └── utils
     │       ├── logger.py
     │       ├── dates.py
-    │       └── io.py
+    │       ├── io.py
+    │       └── rate_limiter.py
     │
     ├── run_pipeline.py
     ├── requirements.txt
     └── README.md
 
-------------------------------------------------------------------------
+</details>
 
-# Data Model (Star Schema)
+## Data model
 
-## Dimensions
+The DuckDB star schema links daily prices and metrics through asset and date keys.
 
-### dim_date
+### Dimensions
+
+#### dim_date
 
 | Column | Description |
 |-------|-------------|
@@ -161,7 +106,7 @@ Asset: - SPY (S&P 500 ETF proxy)
 | iso_week | ISO week |
 | quarter | quarter |
 
-### dim_asset
+#### dim_asset
 
 | Column | Description |
 |-------|-------------|
@@ -171,9 +116,9 @@ Asset: - SPY (S&P 500 ETF proxy)
 | asset_type | crypto / fx / stock / index |
 | currency | quote currency |
 
-## Fact Tables
+### Fact Tables
 
-### fact_daily_price
+#### fact_daily_price
 
 | Column | Description |
 |-------|-------------|
@@ -183,7 +128,7 @@ Asset: - SPY (S&P 500 ETF proxy)
 | source | data source |
 | ingested_at | ingestion timestamp |
 
-### fact_daily_metrics
+#### fact_daily_metrics
 
 | Column | Description |
 |-------|-------------|
@@ -207,11 +152,9 @@ Asset: - SPY (S&P 500 ETF proxy)
 | rel_r180d | return relative to BTC |
 | rel_r365d | return relative to BTC |
 
-------------------------------------------------------------------------
+## Quick start
 
-# Quick Start
-
-## 1 Create Virtual Environment
+### 1 Create Virtual Environment
 
     python -m venv .venv
     source .venv/bin/activate
@@ -220,17 +163,17 @@ Windows:
 
     .venv\Scripts\activate
 
-## 2 Install Dependencies
+### 2 Install Dependencies
 
     pip install -r requirements.txt
 
-## 3 Configure API Keys
+### 3 Configure API Keys
 
-Edit:
+Copy the YAML configuration outside the repository and set the API keys in that copy.
 
-    config/config.yaml
+    cp config/config.yaml ../coingecko.local.yaml
 
-Example:
+Example settings
 
 ``` yaml
 massive:
@@ -242,19 +185,17 @@ coingecko:
   api_key: YOUR_KEY
 ```
 
-## 4 Run the Pipeline
+### 4 Run the Pipeline
 
 Default:
 
-    python run_pipeline.py --config config/config.yaml
+    python run_pipeline.py --config ../coingecko.local.yaml
 
 Optional custom range:
 
-    python run_pipeline.py --config config/config.yaml --start 2025-01-01 --end 2025-12-31
+    python run_pipeline.py --config ../coingecko.local.yaml --start 2025-01-01 --end 2025-12-31
 
-------------------------------------------------------------------------
-
-# Output Artifacts
+## Output artifacts
 
 Raw data
 
@@ -273,9 +214,7 @@ Reports
     output/summary_metrics.csv
     output/written_analysis.md
 
-------------------------------------------------------------------------
-
-# Data Quality Checks
+## Data quality checks
 
 The pipeline validates:
 
@@ -289,11 +228,9 @@ Outputs:
     output/data_quality_report.csv
     output/missing_days_by_asset.csv
 
-------------------------------------------------------------------------
+## Design decisions
 
-# Design Decisions
-
-## DuckDB
+### DuckDB
 
 Chosen for:
 
@@ -301,7 +238,7 @@ Chosen for:
 -   Parquet integration
 -   zero infrastructure setup
 
-## Idempotent Loads
+### Idempotent Loads
 
 Upserts are done using:
 
@@ -309,7 +246,7 @@ Upserts are done using:
 
 This allows safe re-runs and backfills.
 
-## Modular Architecture
+### Modular Architecture
 
 Pipeline layers:
 
@@ -319,7 +256,7 @@ Pipeline layers:
 -   analytics
 -   utils
 
-## Production Extension
+### Production Extension
 
 DuckDB can be replaced with:
 
@@ -330,9 +267,7 @@ DuckDB can be replaced with:
 
 without changing ingestion logic.
 
-------------------------------------------------------------------------
-
-# FX Data Notes
+## FX Data Notes
 
 FX values represent USD per 1 unit of currency.
 
@@ -346,17 +281,8 @@ Meaning:
 
 USD is stored as **1.0** as the baseline.
 
-------------------------------------------------------------------------
+---
 
-# Summary
+**[Raisya Sam](https://github.com/RaisyaSam)** · Data Engineer · Malaysia
 
-This project demonstrates an end-to-end data engineering workflow
-including:
-
--   API ingestion
--   data validation
--   warehouse modeling
--   time-series analytics
--   automated report generation
-
-using **Python, DuckDB, and Parquet**.
+[Explore SettleTrace](https://github.com/RaisyaSam/SettleTrace) · [More projects](https://github.com/RaisyaSam?tab=repositories)
