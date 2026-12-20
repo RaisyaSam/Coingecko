@@ -175,10 +175,40 @@ def run(config: dict, start: date, end: date) -> None:
         log.warning(f"Found non-positive prices: {len(nonpos)} (dropping)")
         raw = raw[raw["price"] > 0]
 
-    con = connect(storage["warehouse_path"])
+    with connect(storage["warehouse_path"]) as con:
+        history, all_metrics = _refresh_warehouse(con, raw)
+
+    # Keep exported reports scoped to the requested delivery.
+    bounds = pd.Timestamp(start), pd.Timestamp(end)
+    prices = history.loc[history.date.between(*bounds)]
+    metrics = all_metrics.loc[all_metrics.date.between(*bounds)]
+
+    proc_path = os.path.join(
+        storage["processed_dir"],
+        f"metrics_{start}_{end}.parquet",
+    )
+    write_parquet(metrics, proc_path)
+    log.info(f"Wrote processed parquet: {proc_path}")
+
+    summary = best_worst_vs_btc(metrics)
+    summary_path = os.path.join(storage["output_dir"], "summary_metrics.csv")
+    summary.to_csv(summary_path, index=False)
+    log.info(f"Wrote summary: {summary_path}")
+
+    written_path = os.path.join(storage["output_dir"], "written_analysis.md")
+    write_written_analysis(prices=prices, metrics=metrics, out_path=written_path)
+    log.info(f"Wrote written analysis: {written_path}")
+
+
+def _refresh_warehouse(con, raw):
+    """Commit price changes and dependent metrics together.
+
+    A correction can affect later returns, even across trading gaps. Recompute
+    the small local history rather than guessing a calendar-day lookback.
+    """
+    con.execute("BEGIN")
     init_schema(con)
     upsert_prices(con, raw)
-    log.info("Upserted prices into DuckDB warehouse")
 
     prices = con.execute(
         """
@@ -191,20 +221,11 @@ def run(config: dict, start: date, end: date) -> None:
             ON d.date_key = p.date_key
         JOIN dim_asset a
             ON a.asset_key = p.asset_key
-        WHERE d.date BETWEEN ? AND ?
         ORDER BY a.asset_symbol, d.date
         """,
-        [start, end],
     ).df()
 
     metrics = build_metrics(prices)
-
-    proc_path = os.path.join(
-        storage["processed_dir"],
-        f"metrics_{start}_{end}.parquet",
-    )
-    write_parquet(metrics, proc_path)
-    log.info(f"Wrote processed parquet: {proc_path}")
 
     # Upsert metrics into warehouse
     con.register("_m", metrics)
@@ -269,14 +290,8 @@ def run(config: dict, start: date, end: date) -> None:
 
     con.execute("DROP TABLE _mapped")
 
-    summary = best_worst_vs_btc(metrics)
-    summary_path = os.path.join(storage["output_dir"], "summary_metrics.csv")
-    summary.to_csv(summary_path, index=False)
-    log.info(f"Wrote summary: {summary_path}")
-
-    written_path = os.path.join(storage["output_dir"], "written_analysis.md")
-    write_written_analysis(prices=prices, metrics=metrics, out_path=written_path)
-    log.info(f"Wrote written analysis: {written_path}")
+    con.execute("COMMIT")
+    return prices, metrics
 
 
 def main():

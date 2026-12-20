@@ -33,10 +33,13 @@ def compute_correlation_vs_btc(df: pd.DataFrame) -> pd.DataFrame:
     btc = out[out["asset_symbol"]=="BTC"][["date","daily_return"]].rename(columns={"daily_return":"btc_return"})
     out = out.merge(btc, on="date", how="left")
 
+    # Keep each asset's observation calendar and assign by the merged row index.
     for w in [30, 90, 365]:
-        def _rolling_corr(g: pd.DataFrame) -> pd.Series:
-            return g["daily_return"].rolling(window=w, min_periods=max(5, w//6)).corr(g["btc_return"])
-        out[f"corr_btc_{w}d"] = out.groupby("asset_symbol", group_keys=False).apply(_rolling_corr)
+        column = f"corr_btc_{w}d"
+        out[column] = np.nan
+        for _, group in out.groupby("asset_symbol"):
+            window = group["daily_return"].rolling(window=w, min_periods=max(5, w//6))
+            out.loc[group.index, column] = window.corr(group["btc_return"])
     return out
 
 def compute_relative_performance(df: pd.DataFrame) -> pd.DataFrame:

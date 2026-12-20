@@ -152,6 +152,22 @@ The DuckDB star schema links daily prices and metrics through asset and date key
 | rel_r180d | return relative to BTC |
 | rel_r365d | return relative to BTC |
 
+## Test without API keys
+
+[GitHub Actions runs](https://github.com/RaisyaSam/Coingecko/actions/workflows/validate.yml) · [Synthetic fixtures](tests/conftest.py) · [Warehouse tests](tests/test_pipeline.py)
+
+Use Python 3.12 in a fresh virtual environment.
+
+```sh
+python -m pip install -r requirements-test.txt
+python -m pip check
+python -m pytest -q
+```
+
+Tests replace the two API client methods with deterministic responses and block live HTTP requests. They exercise the real normalisation, Parquet, DuckDB, metrics and reporting code in temporary directories. No market data credentials or local configuration files are needed. CI treats Python warnings as errors and runs on pushes, pull requests and manual dispatch.
+
+The suite checks malformed inputs, calendar gaps, out-of-order observations, rolling statistics and investment calculations. It compares a split load, a missing-day backfill and a historical correction with clean rebuilds. It also injects a calculation failure to verify rollback.
+
 ## Quick start
 
 ### 1 Create Virtual Environment
@@ -244,7 +260,9 @@ Upserts are done using:
 
     (date_key, asset_key)
 
-This allows safe re-runs and backfills.
+Only the requested range is fetched. DuckDB commits the price upsert and the recalculated metrics together. A historical price can change later returns, so this small warehouse recomputes metrics over all stored observations. Replays preserve business values while ingestion timestamps can change.
+
+Exports cover the requested range and are outside the database transaction. Previously exported Parquet files are snapshots. Rerun their date range to refresh them after a correction.
 
 ### Modular Architecture
 

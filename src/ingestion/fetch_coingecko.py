@@ -21,7 +21,9 @@ def fetch_btc_daily_prices(
         raise ValueError(f"No prices returned from CoinGecko. Keys: {list(payload.keys())}")
 
     df = pd.DataFrame(prices, columns=["timestamp_ms", "price"])
-    df["date"] = pd.to_datetime(df["timestamp_ms"], unit="ms").dt.date
+    df["timestamp"] = pd.to_datetime(df["timestamp_ms"], unit="ms")
+    df = df.sort_values("timestamp", kind="stable")
+    df["date"] = df["timestamp"].dt.date
     out = pd.DataFrame({
         "date": df["date"],
         "asset_symbol": "BTC",
@@ -29,5 +31,5 @@ def fetch_btc_daily_prices(
         "source": "coingecko",
     }).dropna(subset=["price"])
 
-    out = out.sort_values(["date"]).groupby(["date","asset_symbol"], as_index=False).tail(1)
+    out = out.groupby(["date","asset_symbol"], as_index=False).tail(1)
     return out[["date","asset_symbol","price","source"]]
